@@ -1,0 +1,88 @@
+name: Build Runner
+run-name: "${{ inputs.job_id }} · Build"
+
+on:
+  workflow_dispatch:
+    inputs:
+      recipe_ref:
+        description: "Job reference"
+        required: false
+        default: ""
+        type: string
+      job_id:
+        description: "Job identifier"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: build-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: "Hosted Build"
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13"
+      - name: "Execute"
+        shell: bash
+        env:
+          WUKONG_JOB_ID: ${{ inputs.job_id }}
+          RECIPE_REF: ${{ inputs.recipe_ref }}
+          WUKONG_RUN_ID: ${{ github.run_id }}
+          WUKONG_RUN_ATTEMPT: ${{ github.run_attempt }}
+          WUKONG_GITHUB_REPOSITORY: ${{ github.repository }}
+          WUKONG_SOURCE_REPOSITORY: ${{ secrets.WUKONG_SOURCE_REPOSITORY }}
+          WUKONG_GITHUB_TOKEN: ${{ secrets.WUKONG_GITHUB_TOKEN }}
+          RCLONE_CONFIG_B64: ${{ secrets.RCLONE_CONFIG_B64 }}
+          WUKONG_RCLONE_REMOTE: ${{ secrets.WUKONG_RCLONE_REMOTE || vars.WUKONG_RCLONE_REMOTE || 'wukong-gdrive' }}
+          WUKONG_CONTROL_PLANE_API_URL: ${{ secrets.WUKONG_TELEGRAM_MINI_APP_API_URL || vars.WUKONG_TELEGRAM_MINI_APP_API_URL }}
+          WUKONG_ACTIONS_CALLBACK_SECRET: ${{ secrets.WUKONG_ACTIONS_CALLBACK_SECRET }}
+          WUKONG_PUBLIC_RUNNER: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_ACTOR_ID: ${{ github.actor_id }}
+        run: |
+          set -euo pipefail
+          cleanup_runner() {
+            rm -rf "${GITHUB_WORKSPACE:?}"/.git "${GITHUB_WORKSPACE:?}"/* "${GITHUB_WORKSPACE:?}"/.[!.]* "${GITHUB_WORKSPACE:?}"/..?* 2>/dev/null || true
+          }
+          trap cleanup_runner EXIT
+
+          for secret_val in \
+            "${WUKONG_SOURCE_REPOSITORY:-}" \
+            "${WUKONG_SOURCE_REPOSITORY%%/*}" \
+            "${WUKONG_SOURCE_REPOSITORY#*/}" \
+            "${WUKONG_GITHUB_TOKEN:-}" \
+            "${RCLONE_CONFIG_B64:-}" \
+            "${WUKONG_ACTIONS_CALLBACK_SECRET:-}" \
+            "${WUKONG_CONTROL_PLANE_API_URL:-}"; do
+            [ -n "$secret_val" ] && echo "::add-mask::${secret_val}"
+          done
+
+          if [ -z "${WUKONG_SOURCE_REPOSITORY:-}" ] || [ -z "${WUKONG_GITHUB_TOKEN:-}" ]; then
+            echo "Runner configuration is incomplete" >&2
+            exit 1
+          fi
+
+          cd "$GITHUB_WORKSPACE"
+          cleanup_runner
+          auth_header="$(printf 'x-access-token:%s' "$WUKONG_GITHUB_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth_header}"
+
+          git init -q
+          git remote add origin "https://github.com/${WUKONG_SOURCE_REPOSITORY}.git"
+          git config core.sparseCheckout true
+          git config core.sparseCheckoutCone false
+          printf '/.github/scripts/\n' > .git/info/sparse-checkout
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" fetch -q --depth=1 --filter=blob:none origin main >/dev/null 2>&1
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth_header}" checkout -q FETCH_HEAD >/dev/null 2>&1
+          unset auth_header
+
+          bash ./.github/scripts/public_hosted_entry.sh
