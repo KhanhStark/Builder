@@ -13,6 +13,14 @@ on:
         description: "Job identifier"
         required: true
         type: string
+      runner_label:
+        description: "Hosted runner architecture"
+        required: false
+        default: "ubuntu-24.04"
+        type: choice
+        options:
+          - ubuntu-24.04
+          - ubuntu-24.04-arm
 
 permissions:
   contents: read
@@ -24,9 +32,9 @@ concurrency:
 
 jobs:
   build:
-    name: "Hosted Build"
+    name: ${{ inputs.runner_label == 'ubuntu-24.04-arm' && 'Hosted Build (ARM64)' || 'Hosted Build (x64)' }}
     if: github.actor == github.repository_owner
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner_label == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
