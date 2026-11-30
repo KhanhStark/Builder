@@ -1,0 +1,36 @@
+name: Probe ARM64 Runner
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Inspect ARM64 runner specs and disk
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== UNAME ==="
+          uname -a
+          echo "=== LSCPU ==="
+          lscpu | grep -E "Architecture|Model name|CPU\(s\)|Thread|Core|MHz|Flags" || lscpu
+          echo "=== FREE ==="
+          free -h
+          echo "=== LSBLK ==="
+          lsblk -o NAME,SIZE,TYPE,MOUNTPOINTS
+          echo "=== DF BEFORE ==="
+          df -h
+          echo "=== TOP SPACE CONSUMERS ==="
+          sudo du -sh /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/local/share/powershell /usr/local/lib/node_modules /var/lib/docker 2>/dev/null || true
+          echo "=== RECLAIM DISK ==="
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /usr/local/share/powershell /usr/local/share/chromium /usr/local/lib/chromium /usr/local/graalvm /usr/local/.ghcup /usr/share/swift /usr/local/julia* 2>/dev/null || true
+          sudo docker system prune -af --volumes >/dev/null 2>&1 || true
+          echo "=== DF AFTER ==="
+          df -h
+          echo "=== TOOLS ==="
+          python3 --version || true
+          java -version 2>&1 || true
+          which rclone zipalign aapt2 7z zstd cpio mke2fs 2>&1 || true
+          sudo apt-get update -qq
+          apt-cache policy aapt2 zipalign erofs-utils android-sdk-libsparse-utils rclone openjdk-17-jdk-headless | grep -E "^[a-z0-9-]+:|Candidate:"
